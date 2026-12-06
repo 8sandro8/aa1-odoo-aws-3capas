@@ -49,29 +49,29 @@ Los elementos del esquema, agrupados por lo que hacen.
 | Elemento | Qué es y qué hace en esta arquitectura |
 |---|---|
 | VPC (`odoo-vpc`, 10.100.0.0/16) | Es el local entero con sus paredes: nuestra red privada dentro de AWS, aislada del resto, y todo lo demás se monta dentro. Tiene activados DNS hostnames y DNS resolution, que hacen falta para montar EFS por su nombre DNS. |
-| Zonas de disponibilidad (AZ A y AZ B) | Centros de datos independientes de la misma región. Repartir cada capa entre las dos es lo que da la alta disponibilidad. |
-| Subredes | Trozos de la VPC. Hay 6, tres en cada AZ: públicas (tienen ruta al IGW), de aplicación (privadas, salen a Internet por el NAT) y de datos (privadas y sin salida a Internet). |
+| Zonas de disponibilidad (AZ A y AZ B) | Son como dos locales distintos de la misma región de AWS (centros de datos independientes), cada uno con su luz, su red y su refrigeración. Los montamos repartidos en dos para que, si cae un local entero, el otro siga atendiendo a los clientes (alta disponibilidad). |
+| Subredes | Son como las salas de la cafetería. Dividimos la VPC en 6: dos públicas (la entrada: ALB, NAT y bastion), dos de aplicación (la cocina: las EC2 con Odoo y los puntos de montaje del EFS) y dos de datos (el almacén: RDS). Hay una de cada tipo en cada zona para que el servicio siga si cae una. Cada tipo tiene sus propias reglas de paso (tablas de rutas): las públicas tienen ruta al IGW, las de aplicación salen a Internet por el NAT y las de datos son privadas y sin salida a Internet. |
 | Internet Gateway (IGW) | Es la puerta de la calle del local: por ahí entra y sale todo lo que es público. Conecta la VPC con Internet y solo la usan las subredes públicas. |
-| NAT Gateway | Deja que las instancias de las subredes privadas salgan a Internet (instalar paquetes, descargar la imagen de Docker) sin que nadie de fuera pueda iniciar una conexión hacia ellas. Va en la subred pública de la AZ A, con una IP elástica, porque necesita salir por el IGW. Solo hay uno. |
-| Bastion host | Una EC2 pequeña (t3.micro) en la subred pública A. Es el único sitio por el que se entra por SSH a las instancias privadas (con `ssh -J`). Su grupo de seguridad solo deja entrar desde mi IP. |
+| NAT Gateway | Es la puerta para que las capas privadas salgan a Internet (actualizaciones, descargas) sin comprometer su seguridad. Es de un solo sentido: deja salir, no entrar. Va en la subred pública porque es el puente entre lo privado y lo público; en concreto en la de la AZ A, con una IP elástica, y solo hay uno. |
+| Bastion host | Es el portero: una EC2 pequeña (t3.micro) en la subred pública A con el puerto 22 abierto solo a mi IP. Las EC2 privadas solo aceptan el 22 desde el bastion, así que es el único camino controlado para administrar (se entra a ellas con `ssh -J`). Si mi IP cambia, hay que actualizar la regla. |
 | Grupos de seguridad (SG) | Son el portero de cada puerta, con su lista de quién puede pasar y por dónde. Son cortafuegos con estado que se asocian a cada recurso y se encadenan (el origen de cada regla es otro SG), así cada capa solo habla con la siguiente. Ver 1.5. |
 
 #### Capa de aplicación
 
 | Elemento | Qué es y qué hace en esta arquitectura |
 |---|---|
-| Application Load Balancer (ALB) | Balanceador de capa 7 (HTTP) expuesto a Internet en las dos subredes públicas. Recibe las peticiones de los usuarios por el puerto 80, las reparte entre los servidores Odoo y solo envía tráfico a los que están sanos. Es la única entrada pública a la aplicación. |
-| Target Group | El grupo de destinos del ALB, es decir, la lista de instancias Odoo. Comprueba su salud con un health check HTTP a `/web/login` (códigos 200-399). Si una falla, el ALB deja de enviarle tráfico. |
-| Launch Template | Es la ficha para formar a un camarero nuevo: dice cómo es cada instancia Odoo que se crea (Ubuntu Server 24.04, t3.small o t3.medium, SG-EC2, sin IP pública y el script de arranque, user-data, 02). |
-| Auto Scaling Group (ASG) | Es el encargado de turnos: mantiene entre 2 y 4 camareros (instancias Odoo, deseada 2) repartidos entre las dos subredes de aplicación. Si uno falla pone otro y si hay mucha gente suma más (política de seguimiento de objetivo, por ejemplo CPU media al 50 %). Usa el health check del ELB y un periodo de gracia de 600 s para dar tiempo a que cada instancia arranque. |
-| EC2 con Docker | Cada instancia es un Ubuntu con Docker que ejecuta la imagen oficial `odoo:19.0`. Odoo es el ERP que usan los usuarios. La instalación la hace el user-data al arrancar. |
+| Application Load Balancer (ALB) | Es el portero de la calle: un balanceador de capa 7 (HTTP) expuesto a Internet en las dos subredes públicas, por el puerto 80. Recibe a todos los clientes y los reparte entre las cafeterías (EC2) de las dos zonas. Cada pocos segundos comprueba que cada cafetería responde y no manda clientes a las que no. En las 3 capas es la única entrada pública: los clientes nunca llegan directos a las EC2 privadas. |
+| Target Group | Es la lista de cafeterías (instancias Odoo) a las que el ALB puede mandar clientes, junto con la regla para comprobar que están bien: un health check HTTP a `/web/login` (códigos 200-399). Si una falla, el ALB deja de enviarle clientes. |
+| Launch Template | Es la ficha para abrir una cafetería nueva: dice cómo es cada instancia Odoo que se crea (Ubuntu Server 24.04, t3.small o t3.medium, SG-EC2, sin IP pública y el script de arranque, user-data, 02). |
+| Auto Scaling Group (ASG) | Es el encargado de abrir y cerrar cafeterías: mantiene entre 2 y 4 (instancias Odoo, deseada 2) repartidas entre las dos subredes de aplicación. Si una falla pone otra y si hay mucha gente suma más (política de seguimiento de objetivo, por ejemplo CPU media al 50 %). Usa el health check del ELB y un periodo de gracia de 600 s para dar tiempo a que cada instancia arranque. |
+| EC2 con Docker | Cada cafetería (una EC2 con Ubuntu) lleva dentro una caja sellada (un contenedor Docker con la imagen oficial `odoo:19.0`) con Odoo y todo lo que necesita, así arranca igual en cualquiera. Solo lleva Odoo: la base de datos está en el RDS y los ficheros en el EFS, así que si cambiamos una cafetería por otra no se pierde nada. La caja se instala y arranca sola con el script de user data, y vuelve a arrancar si la EC2 se reinicia. |
 
 #### Datos
 
 | Elemento | Qué es y qué hace en esta arquitectura |
 |---|---|
-| Amazon EFS | Sistema de ficheros compartido por NFS. Se monta en todas las instancias como `/var/lib/odoo` del contenedor, con un punto de montaje en cada subred de aplicación. Ahí se guardan los adjuntos (filestore) y las sesiones, así que son los mismos vengan de la instancia que vengan. Su SG solo deja entrar el puerto 2049 desde SG-EC2. |
-| Amazon RDS for PostgreSQL Multi-AZ | La base de datos de Odoo, gestionada por AWS. Tiene una instancia principal en la AZ A y una standby en la AZ B con réplica síncrona; si falla la principal, AWS promociona la standby sola (failover). Está en las subredes de datos (DB subnet group), sin acceso público, y solo acepta conexiones de SG-EC2. |
+| Amazon EFS | Es un archivador compartido que ven todas las cafeterías a la vez (un sistema de ficheros NFS, montado en `/var/lib/odoo` del contenedor). Guarda los ficheros de Odoo (adjuntos, logo, sesiones). No se copian entre EC2: hay una sola copia común, así que da igual a qué cafetería te mande el ALB, ves lo mismo. Tiene un punto de montaje en cada subred de aplicación (uno por zona) y su SG solo deja entrar el puerto 2049 desde SG-EC2. |
+| Amazon RDS for PostgreSQL Multi-AZ | Es el libro de cuentas de la cafetería: guarda los datos ordenados en tablas (clientes, facturas, productos, usuarios), y lo gestiona Amazon. Tiene una primaria en la zona A y una copia en espera (standby) en la zona B que se mantiene igual al instante (replicación síncrona); si cae la primaria, la copia pasa a ser la principal sola (failover). Odoo siempre habla con el endpoint, así que no tiene que cambiar nada. Va en las subredes de datos (DB subnet group), sin acceso público, y solo acepta conexiones de SG-EC2. |
 
 ### 1.3 Diagrama propio
 
