@@ -115,16 +115,16 @@ Tabla de los 5 grupos de seguridad, encadenados entre sí: cada capa solo admite
 
 ### 1.6 Por qué Odoo necesita EFS y RDS
 
-El Auto Scaling Group puede eliminar una instancia en cualquier momento (si baja la carga o si falla el health check) y crear otra nueva. Cuando una instancia desaparece, se va con ella su disco y todo lo que había dentro del contenedor. Por eso las instancias de Odoo no pueden guardar nada importante: tienen que ser desechables, como los camareros de una cafetería, que entran y salen del turno mientras el negocio sigue funcionando.
+Odoo guarda dos tipos de cosas: ficheros (logo, adjuntos de las facturas, sesiones) y datos ordenados en tablas (clientes, facturas, productos, usuarios). Si cada cafetería (EC2) los guardara en su propio disco, cada una sería distinta: lo que se hiciera en una no se vería en las otras, según a cuál mandara los clientes el ALB. Y además, cuando el Auto Scaling Group cierra una EC2 (porque falla o porque baja la demanda), su disco se va con ella y se pierde todo lo que tuviera.
 
 | Qué se guarda | Dónde va | Qué pasaría si estuviera en la instancia |
 |---|---|---|
-| Los datos del negocio (clientes, facturas, pedidos) | RDS PostgreSQL Multi-AZ | Se perderían al borrar la instancia y cada servidor tendría su propia base de datos, distinta de las demás. Con RDS hay una única base de datos, con una copia en la otra zona. Es la caja fuerte de la cafetería, con copia en otro local. |
-| Adjuntos (filestore), logotipos, plantillas y sesiones | EFS, montado en `/var/lib/odoo` del contenedor | Cada instancia tendría sus propios ficheros: el ALB te llevaría a una u otra y verías cosas distintas, y las sesiones se perderían al cambiar de instancia. Con EFS todas ven lo mismo. Es el almacén compartido por todos los camareros. |
+| Los datos del negocio (clientes, facturas, pedidos) | RDS PostgreSQL Multi-AZ | Se perderían al borrar la instancia y cada servidor tendría su propia base de datos, distinta de las demás. Con RDS hay una única base de datos, con una copia en la otra zona. Es el libro de cuentas de la cafetería, con copia en otro local. |
+| Adjuntos (filestore), logotipos, plantillas y sesiones | EFS, montado en `/var/lib/odoo` del contenedor | Cada instancia tendría sus propios ficheros: el ALB te llevaría a una u otra y verías cosas distintas, y las sesiones se perderían al cambiar de instancia. Con EFS todas ven lo mismo. Es el archivador compartido por todas las cafeterías. |
 
-Así, una instancia nueva solo tiene que conectarse a la misma base de datos y montar el mismo EFS para quedar lista, sin perder nada. Da igual qué camarero esté de turno.
+Por eso sacamos los datos de las cafeterías: los ficheros van al EFS (el archivador compartido: una sola copia común que ven todas) y los datos en tablas van al RDS (el libro de cuentas, gestionado por Amazon y con copia en espera en la otra zona). Así las EC2 no guardan nada importante (son "sin estado", *stateless*) y se pueden cambiar por otras sin perder nada.
 
-Por qué RDS y no PostgreSQL en una EC2: montar la base de datos en una EC2 sería comprar la caja fuerte y encargarme yo de las copias, la cerradura y los fallos. Con RDS contrato a una empresa que lleva la caja fuerte por mí (copias, cifrado, parches y cambio a la copia si falla): cuesta más, pero no me preocupo de nada de eso.
+Por qué RDS y no PostgreSQL en una EC2: montar la base de datos en una EC2 sería comprar el libro de cuentas y encargarme yo de las copias, la cerradura y los fallos. Con RDS contrato a una empresa que lleva el libro por mí (copias, cifrado, parches y cambio a la copia si falla): cuesta más, pero no me preocupo de nada de eso.
 
 ### 1.7 Estimación de costes
 
