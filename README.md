@@ -151,7 +151,7 @@ Enlace a la estimación: https://calculator.aws/#/estimate?id=fb0445b65c63e7efc8
 - **La red (NAT e IPv4): 47,90 $, casi un tercio del total.** El NAT Gateway se paga por cada hora que está encendido, pase tráfico o no. Es como el alquiler del local de una cafetería: se paga abra o no la puerta (NAT Gateway). Las IPv4 públicas también se cobran por hora. Es el precio de tener las cafeterías (EC2) en subredes privadas.
 - **RDS Multi-AZ: 30,88 $.** Se paga una segunda base de datos de reserva (standby) en otra zona. Es el precio de que la base de datos aguante la caída de una zona de disponibilidad.
 - **El balanceador: 22,27 $.** También se cobra por hora de funcionamiento.
-- **Las EC2 son lo más barato por pieza.** Cada t3.small con su disco sale por unos 16 \$ y el bastion por unos 8 \$. Entre las tres suman 39,88 \$. Si el Auto Scaling Group escalara hasta las 4 instancias, serían unos 32 \$ más mientras dure la carga.
+- **Las EC2 son lo más barato por pieza.** Cada t3.small con su disco sale por unos 16 <span>$</span> y el bastion por unos 8 <span>$</span>. Entre las tres suman 39,88 <span>$</span>. Si el Auto Scaling Group escalara hasta las 4 instancias, serían unos 32 <span>$</span> más mientras dure la carga.
 
 **Cosas a tener en cuenta**
 
