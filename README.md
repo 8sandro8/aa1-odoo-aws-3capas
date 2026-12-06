@@ -3,6 +3,7 @@
 Módulo: Diseño, implementación y gestión de infraestructuras cloud y DevOps (2º DAM)
 Alumno: Sandro López Díaz
 Entrega: 26 de enero de 2027
+Repositorio: https://github.com/8sandro8/aa1-odoo-aws-3capas
 
 En este repositorio no hay contraseñas, claves ni endpoints reales. Van como `<CAMBIAR>`.
 
