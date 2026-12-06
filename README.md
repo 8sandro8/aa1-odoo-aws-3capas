@@ -11,26 +11,19 @@ En este repositorio no hay contraseñas, claves ni endpoints reales. Van como `<
 ### 1.1 Arquitectura de 3 capas
 #### Monolito
 
-Un monolito es una aplicación que está entera en un solo servidor: la aplicación (Odoo), la base de datos y los ficheros están juntos en la misma máquina. Es lo que tiene ahora la empresa de Zaragoza. Es como una ciudad con una sola cafetería: el cliente pide, el trabajador prepara el café y todo pasa dentro del mismo local.
+Un monolito es una aplicación que está entera en un solo servidor: la aplicación (Odoo), la base de datos y los ficheros están juntos en la misma máquina (una EC2). Es lo que tiene ahora la empresa de Zaragoza. Es como una sola cafetería: el trabajador (Odoo), el almacén (PostgreSQL) y los ficheros están en el mismo local.
 
-**Ventajas:** es sencillo, barato y rápido de montar.
-
-**Inconvenientes:**
-- Si el servidor se cae, se cae todo (SPOF, punto único de fallo). Si se va la luz en la única cafetería, no se sirve ningún café y la empresa deja de facturar.
-- Solo se puede escalar en vertical, comprando una máquina más grande. Así aguanta más carga, pero sigue siendo un solo servidor y no mejora la disponibilidad.
-- Para actualizarlo o reiniciarlo hay que parar el servicio.
+Es lo más rápido, barato y sencillo de montar, pero si falta el trabajador o se estropea el almacén, la cafetería deja de funcionar entera: es un punto único de fallo (SPOF). Si llegan más clientes, va más lento y hay más riesgo de que algo falle. Lo único que se puede hacer es agrandar el local (una EC2 más potente), lo que se llama escalar en vertical: tiene límite, obliga a parar el servicio y sigue siendo un único punto de fallo.
 
 **Para la empresa de Zaragoza** esto es un problema, porque necesita seguir funcionando y facturando aunque algo falle. Por eso se migra a AWS con copias iguales de la aplicación repartidas en varias zonas de disponibilidad (centros de datos independientes): si una falla, las otras siguen dando servicio (redundancia).
 
 #### Arquitectura de 2 capas
 
-Aquí se separa la aplicación de la base de datos. Odoo corre en varios servidores EC2 repartidos en dos zonas de disponibilidad, detrás de un balanceador (ALB). La base de datos está en RDS Multi-AZ, con una principal y una standby en la otra zona. Los ficheros de Odoo van en un EFS compartido y un Auto Scaling Group añade o quita servidores según la carga. Es como tener dos cafeterías con la misma carta y una caja fuerte con copia en otro local: si una se cierra, la otra sigue sirviendo.
-
-Frente al monolito aguanta mucho mejor los fallos, porque ya no depende de un solo servidor ni de una sola zona, y además puede escalar añadiendo servidores. Su punto débil es la seguridad: los servidores Odoo siguen en subredes públicas con IP pública. Si alguien encuentra un fallo en un Odoo mal securizado, puede entrar en él y saltar a los demás servidores y a la base de datos.
+Aquí se separa la aplicación de la base de datos. Abrimos varias cafeterías (EC2 de un Auto Scaling Group) en dos zonas, con un cartel en la calle que reparte a los clientes (el ALB). Así repartimos la carga (escalado horizontal) y, si una falla, el ALB manda los clientes a otra (alta disponibilidad). Todas comparten el mismo almacén (RDS Multi-AZ, con una copia en espera en la otra zona) y los mismos ficheros (EFS). El problema: las cafeterías tienen IP pública y están en subred pública, así que se puede intentar llegar a ellas sin pasar por el ALB.
 
 #### Arquitectura de 3 capas
 
-Se separa en tres capas y las dos últimas pasan a red privada. Los usuarios, y también los atacantes, solo pueden entrar por el balanceador. Es como una cafetería con un recepcionista en la puerta (el ALB): los clientes solo hablan con él, y los camareros y la caja fuerte están dentro, sin puerta a la calle.
+Se separa en tres capas (presentación, aplicación y datos) y movemos las cafeterías a subredes privadas, así que desde Internet solo se llega al ALB. En la subred pública quedan el ALB, el bastion (el portero: una EC2 pequeña con el puerto 22 abierto solo a mi IP, único camino para administrar) y el NAT Gateway (puerta de un solo sentido: deja salir a las EC2 privadas a descargar cosas, pero no entrar). La base de datos sigue en subredes privadas. Es más segura, pero más cara (NAT y bastion) y más compleja de montar.
 
 | Capa | Qué contiene | Quién puede llegar |
 |---|---|---|
