@@ -166,13 +166,197 @@ Enlace a la estimación: https://calculator.aws/#/estimate?id=fb0445b65c63e7efc8
 - Mantener instancias pequeñas (t3.micro y t3.small) mientras la carga lo permita.
 
 ## Fase 2. Capa de red y seguridad
-(pendiente)
+
+En esta fase monto el local entero (la VPC) con sus puertas y pasillos. Todo está en la región us-east-1 (Norte de Virginia), repartido en dos zonas de disponibilidad: us-east-1a (zona A) y us-east-1b (zona B). Los nombres de los recursos son los de mi plan de direccionamiento de la Fase 1.
+
+### 2.1 VPC y subredes
+
+Creé la VPC `odoo-vpc` con el rango 10.100.0.0/16 y con las dos opciones de DNS activadas (DNS hostnames y DNS resolution), que hacen falta para que las instancias encuentren el EFS y la base de datos por su nombre. Dentro hay 6 subredes de tipo /24, tres por zona: dos públicas (`odoo-public-a` y `odoo-public-b`), dos de aplicación (`odoo-app-a` y `odoo-app-b`) y dos de datos (`odoo-data-a` y `odoo-data-b`). Solo las públicas asignan IP pública automáticamente; las de aplicación y las de datos no.
+
+![Mapa de recursos de la VPC](evidencias/fase2/F2_01_vpc.png)
+*Mapa de recursos de `odoo-vpc`: las 6 subredes repartidas en las dos zonas y cada una conectada a su tabla de rutas.*
+
+![Listado de subredes](evidencias/fase2/F2_02_subredes.png)
+*Las 6 subredes con su CIDR y su zona de disponibilidad.*
+
+### 2.2 Internet Gateway, NAT Gateway y tablas de rutas
+
+- **Internet Gateway** (`odoo-igw`): la puerta de la VPC a Internet, asociada a `odoo-vpc`.
+- **NAT Gateway** (`odoo-nat`): uno solo, en `odoo-public-a`, con una IP elástica. Es la puerta de un solo sentido: deja que las instancias privadas salgan a Internet (para instalar Docker y descargar la imagen de Odoo) sin que nadie de fuera pueda entrar.
+- **Tres tablas de rutas**, cada una con sus dos subredes:
+
+| Tabla | Rutas | Subredes asociadas |
+|---|---|---|
+| odoo-rt-public | 10.100.0.0/16 → local; 0.0.0.0/0 → Internet Gateway | odoo-public-a, odoo-public-b |
+| odoo-rt-app | 10.100.0.0/16 → local; 0.0.0.0/0 → NAT Gateway | odoo-app-a, odoo-app-b |
+| odoo-rt-data | 10.100.0.0/16 → local (sin salida a Internet) | odoo-data-a, odoo-data-b |
+
+En la lista aparece una cuarta tabla sin nombre: es la tabla principal que AWS crea automáticamente con toda VPC. Ninguna de mis subredes la usa, porque las 6 están asociadas a una de mis tres tablas.
+
+![Internet Gateway](evidencias/fase2/F2_04_igw.png)
+![NAT Gateway](evidencias/fase2/F2_04_nat.png)
+![Lista de tablas de rutas](evidencias/fase2/F2_03_tablas_rutas_lista.png)
+*Internet Gateway asociado a la VPC, NAT Gateway en `odoo-public-a` y las tablas de rutas de la VPC.*
+
+![Rutas de odoo-rt-public](evidencias/fase2/F2_03_rt_public_rutas.png)
+![Asociaciones de odoo-rt-public](evidencias/fase2/F2_03_rt_public_asociaciones.png)
+![Rutas de odoo-rt-app](evidencias/fase2/F2_03_rt_app_rutas.png)
+![Asociaciones de odoo-rt-app](evidencias/fase2/F2_03_rt_app_asociaciones.png)
+![Rutas de odoo-rt-data](evidencias/fase2/F2_03_rt_data_rutas.png)
+![Asociaciones de odoo-rt-data](evidencias/fase2/F2_03_rt_data_asociaciones.png)
+*Rutas y subredes asociadas de cada tabla: la pública sale por el Internet Gateway, la de aplicación por el NAT y la de datos solo tiene la ruta local.*
+
+### 2.3 Grupos de seguridad
+
+Creé los 5 grupos de seguridad de la tabla del apartado 1.5, encadenados por referencia: el origen de cada regla es otro grupo y no una IP, salvo el SSH del bastion, que solo admite mi IP.
+
+| Grupo (nombre en AWS) | Entrada | Origen |
+|---|---|---|
+| alb-sg | HTTP 80 | 0.0.0.0/0 |
+| bastion-sg | SSH 22 | Mi IP (/32) |
+| ec2-sg | HTTP 80 | alb-sg |
+| ec2-sg | SSH 22 | bastion-sg |
+| efs-sg | NFS 2049 | ec2-sg |
+| postgres-sh | PostgreSQL 5432 | ec2-sg |
+
+(El grupo de PostgreSQL se llama `postgres-sh` en AWS; en el resto de la memoria lo llamo SG-Postgres.)
+
+![Reglas de alb-sg](evidencias/fase2/F2_05_sg_alb.png)
+![Reglas de bastion-sg](evidencias/fase2/F2_05_sg_bastion.png)
+![Reglas de ec2-sg](evidencias/fase2/F2_05_sg_ec2.png)
+![Reglas de efs-sg](evidencias/fase2/F2_05_sg_efs.png)
+![Reglas de postgres-sh](evidencias/fase2/F2_05_sg_postgres.png)
+*Reglas de entrada de cada grupo. En `bastion-sg` he tapado mi IP personal.*
+
+### 2.4 Bastion host
+
+El bastion es una instancia Amazon Linux 2023 de tipo t3.micro, en `odoo-public-a`, con `bastion-sg` y la clave del laboratorio (`vockey`). Es la única instancia con IP pública (que he tapado en las capturas) y la única puerta de entrada por SSH a las instancias privadas.
+
+Para demostrar el salto: cargo la clave en mi equipo con `ssh-add`, entro al bastion con `ssh -A` (con el usuario `ec2-user`) y desde ahí salto a una instancia de Odoo por su IP privada, con el usuario `ubuntu` (las instancias de Odoo son Ubuntu 24.04, el bastion es Amazon Linux).
+
+```
+ssh-add labsuser.pem
+ssh -A -i labsuser.pem ec2-user@<IP-publica-del-bastion>
+ssh ubuntu@<IP-privada-de-la-instancia-Odoo>
+```
+
+![Instancias EC2](evidencias/fase2/F2_06_instancias.png)
+*Las instancias de la VPC: el bastion (única con IP pública) y las dos de Odoo, que no tienen.*
+
+![Conexión al bastion](evidencias/fase2/F2_07_ssh_bastion.png)
+*Entro por SSH al bastion (`ip-10-100-1-96`).*
+
+![Salto a la instancia privada](evidencias/fase2/F2_08_salto_bastion_ubuntu.png)
+*Desde el bastion salto a la instancia de Odoo de la zona A (`ip-10-100-3-192`), que no tiene IP pública. Con `ec2-user` falla, porque esa instancia es Ubuntu y su usuario es `ubuntu`.*
 
 ## Fase 3. Capa de datos y primera instancia de Odoo
-(pendiente)
+
+En esta fase monto el libro de cuentas (la base de datos RDS) y el archivador compartido (el EFS), y lanzo la primera cafetería (una EC2 con Odoo) para que prepare la base de datos.
+
+### 3.1 RDS PostgreSQL
+
+Primero creé el **DB subnet group** `odoo-db-subnet` con las dos subredes de datos (`odoo-data-a`, 10.100.5.0/24, y `odoo-data-b`, 10.100.6.0/24). Con él, RDS sabe en qué subredes puede poner la base de datos y su copia.
+
+Después creé la instancia `odoo-server`: PostgreSQL 16, clase db.t3.micro, 20 GiB de disco, **Multi-AZ** (una copia en espera en la otra zona), con el usuario `odoo`, la base de datos inicial `odoo` y una contraseña propia. **No es accesible públicamente** y usa el grupo de seguridad `postgres-sh`, que solo admite el puerto 5432 desde `ec2-sg`.
+
+![Configuración de RDS](evidencias/fase3/F3_01_rds_configuracion.png)
+![Conectividad de RDS](evidencias/fase3/F3_02_rds_conectividad.png)
+*Configuración de `odoo-server` (Multi-AZ, db.t3.micro, PostgreSQL 16) y su conectividad: subredes de datos, grupo de seguridad `postgres-sh` y acceso público en "No". He tapado el endpoint.*
+
+### 3.2 Amazon EFS
+
+Creé el sistema de ficheros `odoo-efs` con un punto de montaje en cada subred de aplicación (`odoo-app-a` y `odoo-app-b`, una por zona) y el grupo `efs-sg`, que solo admite NFS (puerto 2049) desde `ec2-sg`. Así solo las instancias de Odoo pueden montar el archivador.
+
+![Red del EFS](evidencias/fase3/F3_03_efs_red.png)
+*Puntos de montaje del EFS en las dos zonas, con `efs-sg`. He tapado el nombre DNS.*
+
+### 3.3 Primera instancia de Odoo
+
+La primera instancia (`odoo-init`) es una EC2 en `odoo-app-a`, sin IP pública y con `ec2-sg`. Le puse como user data el script 01 (`scripts/odoo_ec2_01_inicializar.sh`) con mis valores de `DB_HOST`, `DB_PASSWORD` y `EFS_DNS` (en el repo están como `<CAMBIAR>`). Ese script solo se ejecuta una vez: comprueba que la base de datos `odoo` existe y está vacía, ejecuta la instalación de Odoo (`-i base`), deja preparados los ficheros en el EFS y crea la marca `.odoo-init-ready` para que las demás instancias puedan arrancar. Después la terminé, como explico en la Fase 4.
+
+### 3.4 Verificación
+
+Entrando por el bastion, comprobé la instancia con los comandos del enunciado. Como la primera instancia ya no existe, hice las comprobaciones sobre una instancia del Auto Scaling Group (que usa el script 02, no el 01, y por eso el log termina con `[odoo-replica] Finalizado`).
+
+```
+sudo tail -n 25 /var/log/cloud-init-output.log
+sudo docker ps
+sudo docker logs --tail=30 odoo19
+df -h | grep odoo-efs
+```
+
+![Log de cloud-init](evidencias/fase3/F3_04_cloud_init_log.png)
+*El log de cloud-init termina sin errores.*
+
+![docker ps, docker logs y EFS](evidencias/fase3/F3_05_docker_ps_logs_efs.png)
+*El contenedor `odoo19` lleva 31 minutos en marcha con el puerto 80 apuntando al 8069. Los logs solo muestran las comprobaciones `GET /web/login` del balanceador con respuesta 200, sin errores. El EFS está montado en `/mnt/odoo-efs`.*
 
 ## Fase 4. Capa de presentación, Auto Scaling y pruebas de alta disponibilidad
-(pendiente)
+
+### 4.1 Launch Template
+
+La plantilla `odoo-lt-final` tiene una sola versión: Ubuntu Server 24.04 LTS, t3.small, el grupo `ec2-sg`, la clave `vockey`, un disco de 20 GiB y, como user data, el script 02 (`scripts/odoo_ec2_02_y_siguientes.sh`) con las mismas variables que el script 01. No define IP pública: las instancias nacen en las subredes privadas. No he capturado el user data porque lleva la contraseña de la base de datos. Antes tenía otra plantilla, `odoo-lt`, con varias versiones; la he borrado para que solo quede esta.
+
+![Lista de plantillas de lanzamiento](evidencias/fase4/F4_10_lt_lista.png)
+
+![Launch Template](evidencias/fase4/F4_01_launch_template.png)
+*Plantilla `odoo-lt-final`, versión 1.*
+
+### 4.2 Target Group y ALB
+
+El Target Group `tg-odoo` es de tipo instancia, HTTP en el puerto 80, dentro de `odoo-vpc`, y comprueba la salud de cada instancia con `/web/login` (códigos 200-399, cada 30 segundos). El balanceador `alb-odoo` es *internet-facing*, está en las dos subredes públicas con `alb-sg` y su listener HTTP:80 reenvía a `tg-odoo`. Las dos instancias salen *healthy*, una en cada zona.
+
+![Destinos del Target Group](evidencias/fase4/F4_02_tg_destinos.png)
+![Health check del Target Group](evidencias/fase4/F4_02_tg_healthcheck.png)
+![Balanceador](evidencias/fase4/F4_03_alb.png)
+*Los dos destinos healthy (us-east-1a y us-east-1b), la configuración del health check y el ALB con su listener. He tapado el DNS del ALB.*
+
+### 4.3 Auto Scaling Group
+
+`asg-odoo` usa `odoo-lt-final` y reparte las instancias en `odoo-app-a` y `odoo-app-b`. Está asociado a `tg-odoo`, usa las comprobaciones de salud del balanceador (ELB) con un periodo de gracia de 600 segundos y mantiene mínimo 2, deseada 2 y máximo 4 instancias. Tiene una política de escalado de seguimiento de objetivo con la CPU media al 50 %.
+
+![Detalles del ASG](evidencias/fase4/F4_04_asg_detalles.png)
+![Escalado automático](evidencias/fase4/F4_04_asg_escalado.png)
+![Historial de actividad](evidencias/fase4/F4_04_asg_actividad.png)
+![Instancias del ASG](evidencias/fase4/F4_04_asg_instancias.png)
+
+### La primera instancia y el acceso a Odoo
+
+Cuando las instancias del ASG estuvieron healthy, **terminé la primera instancia** (`odoo-init`) en lugar de registrarla en el Target Group. Ya había hecho su trabajo (preparar la base de datos y dejar la marca en el EFS) y el ASG ya mantiene las 2 instancias que necesito, así que dejarla encendida solo habría costado una EC2 más.
+
+Entro en Odoo con el DNS del ALB por HTTP, con el usuario `admin`.
+
+![Login de Odoo por el ALB](evidencias/fase4/F4_05_odoo_login_alb.png)
+
+### 4.4 Pruebas de alta disponibilidad
+
+**Prueba 1. Persistencia.** Instalé Facturación en Odoo, creé la factura INV/2026/00001 para un cliente de prueba y le adjunté un fichero. La factura y el adjunto siguen ahí aunque me atiendan instancias distintas, porque el adjunto está en el EFS y la factura en RDS, y no en el disco de cada EC2.
+
+![Factura con adjunto](evidencias/fase4/F4_06_HA1_factura_adjunto_antes.png)
+
+**Prueba 2. Autorreparación.** Terminé a mano la instancia de la zona A (us-east-1a). Mientras tanto, Odoo siguió respondiendo con la instancia de la zona B: el Target Group mostraba un único destino sano. El ASG lanzó una instancia nueva en la zona A y, cuando pasó el health check, el Target Group volvió a tener 2 de 2 sanos. La factura y el adjunto seguían ahí con la instancia nueva. El historial de actividad del grupo (abajo) enseña cómo funciona la sustitución: el ASG da de baja la instancia y lanza la nueva en unos 3 segundos (por ejemplo, de las 22:25:07 a las 22:25:10 del 9 de diciembre). Después hay que esperar a que la nueva arranque y pase el health check, que es lo que tarda en volver a los 2 destinos sanos.
+
+![TG con una instancia sana](evidencias/fase4/F4_07_HA1_tg_una_instancia_sana.png)
+![TG con 2 sanas tras el reemplazo](evidencias/fase4/F4_08_HA1_tg_2_sanas_tras_reemplazo.png)
+![Factura con adjunto tras el reemplazo](evidencias/fase4/F4_09_HA1_factura_adjunto_tras_reemplazo.png)
+![Historial del ASG con las sustituciones](evidencias/fase4/F4_19_prueba2_historial_asg_pagina2.png)
+
+**Prueba 3. Escalado.** Con el grupo en capacidad deseada 2, la subí a 3. El ASG creó una tercera instancia en la zona B (us-east-1b), que es la zona en la que ya había una instancia, y las tres quedaron *InService* y *Healthy*. Después volví la capacidad deseada a 2 y el ASG terminó la instancia sobrante, esperando antes a que el balanceador drenara sus conexiones. Todo aparece en el historial de actividad del grupo.
+
+![ASG con 3 instancias](evidencias/fase4/F4_11_prueba3_tres_instancias.png)
+![Historial de actividad del ASG](evidencias/fase4/F4_12_prueba3_historial_actividad.png)
+
+**Prueba 4. Failover de la base de datos.** En RDS, sobre `odoo-server`, elegí *Reiniciar* con la opción *Reiniciar con conmutación por error*. Los eventos de RDS registran el inicio del failover a las 22:43 y su finalización a las 22:44, así que tardó alrededor de un minuto. Después, el Target Group seguía con sus 2 instancias *healthy*. Ojo: la consola siguió mostrando la zona us-east-1b como principal antes y después, así que no puedo afirmar que haya cambiado de zona; lo que muestran los eventos es que el failover se hizo y se completó. Después abrí la página de login de Odoo por el balanceador y cargó con normalidad.
+
+![Antes del failover](evidencias/fase4/F4_13_prueba4_antes_primario_1b.png)
+![Reiniciando con failover](evidencias/fase4/F4_14_prueba4_reiniciando_failover.png)
+![Eventos de RDS](evidencias/fase4/F4_15_prueba4_eventos_failover.png)
+![Target Group tras el failover](evidencias/fase4/F4_16_prueba4_tg_2_sanos_tras_failover.png)
+
+**Prueba 5. Aislamiento.** En la lista de instancias, solo el bastion tiene IP pública (la he tapado en la captura); las dos instancias de Odoo no tienen ni IP ni DNS públicos. La base de datos tampoco es accesible desde fuera: su grupo de seguridad `postgres-sh` solo tiene una regla de entrada y su origen es otro grupo de seguridad (`ec2-sg`), no una dirección IP. Y `ec2-sg` solo admite el puerto 80 desde `alb-sg`, así que a Odoo solo se llega por el balanceador.
+
+![Instancias sin IP pública](evidencias/fase4/F4_17_prueba5_instancias_sin_ip_publica.png)
+![Grupo de seguridad de RDS](evidencias/fase4/F4_18_prueba5_rds_sg_solo_desde_ec2.png)
 
 ## Ampliaciones voluntarias
 (si hago alguna)
