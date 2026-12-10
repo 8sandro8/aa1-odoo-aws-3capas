@@ -2,7 +2,7 @@
 
 Módulo: Diseño, implementación y gestión de infraestructuras cloud y DevOps (2º DAM)
 Alumno: Sandro López Díaz
-Entrega: 26 de enero de 2027
+Actividad: AA1, 1ª evaluación (curso 2026-2027)
 Repositorio: https://github.com/8sandro8/aa1-odoo-aws-3capas
 
 En este repositorio no hay contraseñas, claves ni endpoints reales. Van como `<CAMBIAR>`.
@@ -52,7 +52,7 @@ Los elementos del esquema, agrupados por lo que hacen.
 | Zonas de disponibilidad (AZ A y AZ B) | Son como dos locales distintos de la misma región de AWS (centros de datos independientes), cada uno con su luz, su red y su refrigeración. Los montamos repartidos en dos para que, si cae un local entero, el otro siga atendiendo a los clientes (alta disponibilidad). |
 | Subredes | Son como las salas de la cafetería. Dividimos la VPC en 6: dos públicas (la entrada: ALB, NAT y bastion), dos de aplicación (la cocina: las EC2 con Odoo y los puntos de montaje del EFS) y dos de datos (el almacén: RDS). Hay una de cada tipo en cada zona para que el servicio siga si cae una. Cada tipo tiene sus propias reglas de paso (tablas de rutas): las públicas tienen ruta al IGW, las de aplicación salen a Internet por el NAT y las de datos son privadas y sin salida a Internet. |
 | Internet Gateway (IGW) | Es la puerta de la calle del local: por ahí entra y sale todo lo que es público. Conecta la VPC con Internet y solo la usan las subredes públicas. |
-| NAT Gateway | Es la puerta para que las capas privadas salgan a Internet (actualizaciones, descargas) sin comprometer su seguridad. Es de un solo sentido: deja salir, no entrar. Va en la subred pública porque es el puente entre lo privado y lo público; en concreto en la de la AZ A, con una IP elástica, y solo hay uno. |
+| NAT Gateway | Es la puerta para que las capas privadas salgan a Internet (actualizaciones, descargas) sin comprometer su seguridad. Es de un solo sentido: deja salir, no entrar. Va en la subred pública porque es el puente entre lo privado y lo público; en concreto en la de la AZ A, con una IP elástica, y solo hay uno. Por eso, si cae la AZ A, las instancias privadas dejan de poder salir a Internet (por ejemplo, una instancia nueva no podría descargar Docker ni la imagen de Odoo). Los clientes que ya están conectados no lo notan, porque entran por el ALB. |
 | Bastion host | Es el portero: una EC2 pequeña (t3.micro) en la subred pública A con el puerto 22 abierto solo a mi IP. Las EC2 privadas solo aceptan el 22 desde el bastion, así que es el único camino controlado para administrar (se entra a ellas con `ssh -J`). Si mi IP cambia, hay que actualizar la regla. |
 | Grupos de seguridad (SG) | Son el portero de cada puerta, con su lista de quién puede pasar y por dónde. Son cortafuegos con estado que se asocian a cada recurso y se encadenan (el origen de cada regla es otro SG), así cada capa solo habla con la siguiente. Ver 1.5. |
 
@@ -62,7 +62,7 @@ Los elementos del esquema, agrupados por lo que hacen.
 |---|---|
 | Application Load Balancer (ALB) | Es el portero de la calle: un balanceador de capa 7 (HTTP) expuesto a Internet en las dos subredes públicas, por el puerto 80. Recibe a todos los clientes y los reparte entre las cafeterías (EC2) de las dos zonas. Cada pocos segundos comprueba que cada cafetería responde y no manda clientes a las que no. En las 3 capas es la única entrada pública: los clientes nunca llegan directos a las EC2 privadas. |
 | Target Group | Es la lista de cafeterías (instancias Odoo) a las que el ALB puede mandar clientes, junto con la regla para comprobar que están bien: un health check HTTP a `/web/login` (códigos 200-399). Si una falla, el ALB deja de enviarle clientes. |
-| Launch Template | Es la ficha para abrir una cafetería nueva: dice cómo es cada instancia Odoo que se crea (Ubuntu Server 24.04, t3.small o t3.medium, SG-EC2, sin IP pública y el script de arranque, user-data, 02). |
+| Launch Template | Es la ficha para abrir una cafetería nueva: dice cómo es cada instancia Odoo que se crea (Ubuntu Server 24.04, t3.small, SG-EC2, sin IP pública y el script de arranque, user-data, 02). |
 | Auto Scaling Group (ASG) | Es el encargado de abrir y cerrar cafeterías: mantiene entre 2 y 4 (instancias Odoo, deseada 2) repartidas entre las dos subredes de aplicación. Si una falla pone otra y si hay mucha gente suma más (política de seguimiento de objetivo, por ejemplo CPU media al 50 %). Usa el health check del ELB y un periodo de gracia de 600 s para dar tiempo a que cada instancia arranque. |
 | EC2 con Docker | Cada cafetería (una EC2 con Ubuntu) lleva dentro una caja sellada (un contenedor Docker con la imagen oficial `odoo:19.0`) con Odoo y todo lo que necesita, así arranca igual en cualquiera. Solo lleva Odoo: la base de datos está en el RDS y los ficheros en el EFS, así que si cambiamos una cafetería por otra no se pierde nada. La caja se instala y arranca sola con el script de user data, y vuelve a arrancar si la EC2 se reinicia. |
 
@@ -71,7 +71,7 @@ Los elementos del esquema, agrupados por lo que hacen.
 | Elemento | Qué es y qué hace en esta arquitectura |
 |---|---|
 | Amazon EFS | Es un archivador compartido que ven todas las cafeterías a la vez (un sistema de ficheros NFS, montado en `/var/lib/odoo` del contenedor). Guarda los ficheros de Odoo (adjuntos, logo, sesiones). No se copian entre EC2: hay una sola copia común, así que da igual a qué cafetería te mande el ALB, ves lo mismo. Tiene un punto de montaje en cada subred de aplicación (uno por zona) y su SG solo deja entrar el puerto 2049 desde SG-EC2. |
-| Amazon RDS for PostgreSQL Multi-AZ | Es el libro de cuentas de la cafetería: guarda los datos ordenados en tablas (clientes, facturas, productos, usuarios), y lo gestiona Amazon. Tiene una primaria en la zona A y una copia en espera (standby) en la zona B que se mantiene igual al instante (replicación síncrona); si cae la primaria, la copia pasa a ser la principal sola (failover). Odoo siempre habla con el endpoint, así que no tiene que cambiar nada. Va en las subredes de datos (DB subnet group), sin acceso público, y solo acepta conexiones de SG-EC2. |
+| Amazon RDS for PostgreSQL Multi-AZ | Es el libro de cuentas de la cafetería: guarda los datos ordenados en tablas (clientes, facturas, productos, usuarios), y lo gestiona Amazon. Tiene una primaria en la zona A y una copia en espera (standby) en la zona B que se mantiene igual al instante (replicación síncrona); si cae la primaria, la copia pasa a ser la principal sola (failover). Odoo siempre habla con el endpoint, así que no tiene que cambiar nada. No es una réplica de lectura: la standby no atiende consultas, solo está esperando para sustituir a la principal. Va en las subredes de datos (DB subnet group), sin acceso público, y solo acepta conexiones de SG-EC2. |
 
 ### 1.3 Diagrama propio
 
@@ -148,7 +148,7 @@ Enlace a la estimación: https://calculator.aws/#/estimate?id=fb0445b65c63e7efc8
 
 **Qué es lo que más cuesta y por qué**
 
-- **La red (NAT e IPv4): 47,90 $, casi un tercio del total.** El NAT Gateway se paga por cada hora que está encendido, pase tráfico o no. Es como el alquiler del local de una cafetería: se paga abra o no la puerta (NAT Gateway). Las IPv4 públicas también se cobran por hora. Es el precio de tener las cafeterías (EC2) en subredes privadas.
+- **La red (NAT e IPv4): 47,90 $, un tercio del total.** El NAT Gateway se paga por cada hora que está encendido, pase tráfico o no. Es como el alquiler del local de una cafetería: se paga abra o no la puerta (NAT Gateway). Las IPv4 públicas también se cobran por hora. Es el precio de tener las cafeterías (EC2) en subredes privadas.
 - **RDS Multi-AZ: 30,88 $.** Se paga una segunda base de datos de reserva (standby) en otra zona. Es el precio de que la base de datos aguante la caída de una zona de disponibilidad.
 - **El balanceador: 22,27 $.** También se cobra por hora de funcionamiento.
 - **Las EC2 son lo más barato por pieza.** Cada t3.small con su disco sale por unos 16 <span>$</span> y el bastion por unos 8 <span>$</span>. Entre las tres suman 39,88 <span>$</span>. Si el Auto Scaling Group escalara hasta las 4 instancias, serían unos 32 <span>$</span> más mientras dure la carga.
@@ -156,6 +156,7 @@ Enlace a la estimación: https://calculator.aws/#/estimate?id=fb0445b65c63e7efc8
 **Cosas a tener en cuenta**
 
 - La calculadora obliga a rellenar el apartado «Gateway NAT regional». Como mi arquitectura tiene un solo NAT, he puesto 1 NAT regional en 1 zona (cuesta lo mismo: 0,045 $ por hora y 0,045 $ por GB) y 0 en el NAT normal. El resultado es el de un único NAT.
+- En la calculadora puse discos de 8 GB, pero el Launch Template usa 20 GiB. Son 24 GB más entre las dos instancias, unos 2 $ más al mes con gp3 (0,08 $ por GB y mes).
 - No incluye impuestos, el tráfico de salida a Internet, las copias de seguridad de RDS por encima del espacio gratuito ni extras que mi arquitectura no usa (RDS Proxy, soporte ampliado de RDS, etc.).
 - Aunque se paren las EC2, siguen cobrando el NAT, el balanceador, RDS, las IP, EFS y los discos: unos 100 $ al mes (suma mía de esas filas). Lo caro no es montar la arquitectura, sino dejarla encendida muchos días.
 
@@ -259,6 +260,8 @@ Primero creé el **DB subnet group** `odoo-db-subnet` con las dos subredes de da
 
 Después creé la instancia `odoo-server`: PostgreSQL 16, clase db.t3.micro, 20 GiB de disco, **Multi-AZ** (una copia en espera en la otra zona), con el usuario `odoo`, la base de datos inicial `odoo` y una contraseña propia. **No es accesible públicamente** y usa el grupo de seguridad `postgres-sh`, que solo admite el puerto 5432 desde `ec2-sg`.
 
+En el diseño la principal va en la zona A y la standby en la B, pero la zona de la principal la decide AWS y puede cambiar tras un failover. En mi laboratorio la consola la mostraba en us-east-1b (ver la prueba 4). Lo importante es que hay una instancia en cada zona.
+
 ![Configuración de RDS](evidencias/fase3/F3_01_rds_configuracion.png)
 ![Conectividad de RDS](evidencias/fase3/F3_02_rds_conectividad.png)
 *Configuración de `odoo-server` (Multi-AZ, db.t3.micro, PostgreSQL 16) y su conectividad: subredes de datos, grupo de seguridad `postgres-sh` y acceso público en "No". He tapado el endpoint.*
@@ -276,7 +279,7 @@ La primera instancia (`odoo-init`) es una EC2 en `odoo-app-a`, sin IP pública y
 
 ### 3.4 Verificación
 
-Entrando por el bastion, comprobé la instancia con los comandos del enunciado. Como la primera instancia ya no existe, hice las comprobaciones sobre una instancia del Auto Scaling Group (que usa el script 02, no el 01, y por eso el log termina con `[odoo-replica] Finalizado`).
+Entrando por el bastion, comprobé la instancia con los comandos del enunciado. Terminé `odoo-init` antes de hacer las capturas del script 01 (fue un despiste mío), así que esas capturas no las tengo. Como la primera instancia ya no existe, hice las comprobaciones sobre una instancia del Auto Scaling Group (que usa el script 02, no el 01, y por eso el log termina con `[odoo-replica] Finalizado`).
 
 ```
 sudo tail -n 25 /var/log/cloud-init-output.log
@@ -324,7 +327,7 @@ El Target Group `tg-odoo` es de tipo instancia, HTTP en el puerto 80, dentro de 
 
 Cuando las instancias del ASG estuvieron healthy, **terminé la primera instancia** (`odoo-init`) en lugar de registrarla en el Target Group. Ya había hecho su trabajo (preparar la base de datos y dejar la marca en el EFS) y el ASG ya mantiene las 2 instancias que necesito, así que dejarla encendida solo habría costado una EC2 más.
 
-Entro en Odoo con el DNS del ALB por HTTP, con el usuario `admin`.
+Entro en Odoo con el DNS del ALB por HTTP, con el usuario `admin`. He cambiado la contraseña del administrador, como pide el enunciado (no la pongo aquí).
 
 ![Login de Odoo por el ALB](evidencias/fase4/F4_05_odoo_login_alb.png)
 
