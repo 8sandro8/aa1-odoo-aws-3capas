@@ -359,4 +359,4 @@ Entro en Odoo con el DNS del ALB por HTTP, con el usuario `admin`.
 ![Grupo de seguridad de RDS](evidencias/fase4/F4_18_prueba5_rds_sg_solo_desde_ec2.png)
 
 ## Ampliaciones voluntarias
-(si hago alguna)
+No he hecho ninguna ampliación voluntaria.
